@@ -71,14 +71,14 @@ footer{margin-top:60px;padding-top:14px;border-top:1px solid var(--line);color:v
 <main>
 <h1 id="dexpi-14-disc-profile-viewer-user-guide">DEXPI 1.4 / DISC Profile Viewer — User Guide</h1>
 <p>A browser-based viewer and validation tool for legacy <strong>DEXPI 1.4 / Proteus 4.1.1</strong> XML files, rendered and checked using <strong>DEXPI 2.x profile</strong> symbols, classes and attributes by way of a loaded <code>DiscProfile.xml</code>.</p>
-<p>Developed by <strong>Tonia Pedersen</strong>. Version <strong>2.11</strong>. See <code>ChangeLog_2.10_to_2.11.md</code> for what changed since 2.10.</p>
+<p>Developed by <strong>Tonia Pedersen</strong>. Version <strong>2.12</strong>. See <code>ChangeLog_2.11_to_2.12.md</code> for what changed since 2.11.</p>
 <hr />
 <hr />
 <h2 id="1-introduction">1. Introduction</h2>
 <p>The viewer reads a Proteus 4.1.1 / DEXPI 1.4 XML file and provides three things at once:</p>
 <ul>
 <li><strong>Graphical rendering</strong> — the P&amp;ID is drawn directly from the XML: symbols, piping and signal lines, labels, heat-trace overlays and connectors, using the symbol geometry of the loaded profile where one is supplied.</li>
-<li><strong>Object model exploration</strong> — a containment tree of every object, with its properties, references, connectivity, symbol placement and raw <code>ComponentClass</code>.</li>
+<li><strong>Object model exploration</strong> — a containment tree of every object (the conceptual model), with its properties, references, connectivity, symbol placement and raw <code>ComponentClass</code>, and a second tree of the drawing structure (the graphical model) linked to the drawing element by element.</li>
 <li><strong>Validation</strong> — two engines behind one issue list: the <strong>ProteusPIDSchema 4.1.1 disc.xsd</strong> schema check, and a model/profile check of classes, attributes, enumerations, cardinality, symbol usage and geometry against the <strong>DEXPI 1.4 information model</strong> (taken from the official DEXPI P&amp;ID Specification 1.4 XMI) and the loaded <strong>DiscProfile.xml</strong>.</li>
 </ul>
 <p>Everything runs in the browser — no server, and no file of yours leaves the machine. The single request the app makes to the network is for the default <code>DiscProfile.xml</code> it loads at startup (see <a href="#22-loading-files">2.2</a>); the XML files you open, and the folders you validate, are read locally and are never sent anywhere.</p>
@@ -132,12 +132,45 @@ npm run dev
 <hr />
 <h2 id="4-left-panel">4. Left Panel</h2>
 <h3 id="41-topology-tab">4.1 Topology tab</h3>
-<p>The full object model as an expandable tree, organised by containment (e.g. <code>PlantModel</code> → <code>PipingNetworkSystem</code> → <code>PipingNetworkSegment</code>).</p>
+<p>Two buttons at the top of the tab choose the tree:</p>
+<div class="tablewrap"><table>
+<thead>
+<tr>
+<th>Button</th>
+<th>Tree</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Conceptual model</strong> (default)</td>
+<td>The full object model, organised by containment (e.g. <code>PlantModel</code> → <code>PipingNetworkSystem</code> → <code>PipingNetworkSegment</code>).</td>
+</tr>
+<tr>
+<td><strong>Graphical model</strong></td>
+<td>The drawing structure of the file: every element that draws something, nested as in the XML (see below).</td>
+</tr>
+</tbody>
+</table></div>
 <ul>
-<li><strong>Search</strong> — filters the tree live on tag, type, object ID or persistent identifier.</li>
-<li><strong>Expand all / Collapse all</strong> — the whole tree in one click. The object count is shown on the right.</li>
+<li><strong>Search</strong> — filters the shown tree live on tag, type, object ID or persistent identifier; in the graphical model also on ComponentName and the ID of the item a node stands for.</li>
+<li><strong>Expand all / Collapse all</strong> — the shown tree in one click; each tree keeps its own expanded nodes. The count on the right is for the shown tree (<code>… objects</code> or <code>… graphical objects</code>).</li>
 </ul>
-<p>Clicking a node selects it: the matching graphics are highlighted in the drawing and the right panel fills with its details.</p>
+<p><strong>Conceptual model:</strong> clicking a node selects it: the matching graphics are highlighted in the drawing and the right panel fills with its details.</p>
+<h4 id="graphical-model">Graphical model</h4>
+<p>A Proteus 4.1.1 file has no separate diagram part, as a DEXPI 2.0 file has: every item carries its own graphics. The graphical model is therefore the file's XML nesting from <code>&lt;PlantModel&gt;</code>, kept only where something is drawn:</p>
+<ul>
+<li>symbol placements — any element with a <code>ComponentName</code> and a <code>&lt;Position&gt;</code>;</li>
+<li><code>&lt;Label&gt;</code>s, with their <code>&lt;Text&gt;</code>s and leader <code>&lt;PolyLine&gt;</code>s;</li>
+<li><code>&lt;CenterLine&gt;</code>s;</li>
+<li>and every element that contains one of these (e.g. a <code>PipingNetworkSystem</code> → <code>PipingNetworkSegment</code> → <code>CenterLine</code>).</li>
+</ul>
+<p><code>&lt;ShapeCatalogue&gt;</code> definitions are not included. A node shows the item's tag/label (as in the conceptual tree) with its ComponentName when that differs, a Text its string in quotes, a leader PolyLine "Leader line", and the type badge on the right is the XML element name (<code>Equipment</code>, <code>Label</code>, <code>CenterLine</code>, …). Hover a node to see its element name, ComponentName, ID and the item it stands for.</p>
+<p>The graphical tree and the drawing are linked both ways:</p>
+<ul>
+<li><strong>Tree → drawing:</strong> clicking a node highlights exactly the graphics drawn from that element and the elements under it. A <code>&lt;Text&gt;</code> highlights only that text; an <code>Equipment</code> highlights its symbol, its labels and everything nested in it. The right panel shows the item the node stands for, or the item of its nearest enclosing element. Nodes that stand for no item (<code>PlantModel</code>, <code>Drawing</code>) are grey.</li>
+<li><strong>Drawing → tree:</strong> clicking a symbol, line or label in the drawing selects its item and the graphical node it was drawn from; the tree expands down to that node and scrolls it into view.</li>
+<li>Any other selection (validation list, right panel, conceptual tree) clears the graphical node selection, and the drawing goes back to highlighting the selected item.</li>
+</ul>
 <h3 id="42-validation-tab">4.2 Validation tab</h3>
 <p>Both engines' results merged into one list, populated as soon as a file is opened. A button row above the list holds <strong>Expand all</strong> / <strong>Collapse all</strong> (when there is more than one code group) and <strong>CSV</strong> (<a href="#9-csv-and-excel-export">section 9</a>).</p>
 <ul>
@@ -231,7 +264,7 @@ npm run dev
 </tr>
 <tr>
 <td>Select</td>
-<td>Click a symbol or line — it is outlined red (orange for labels)</td>
+<td>Click a symbol or line — it is outlined red (orange for labels). With <strong>Graphical model</strong> shown in the Topology tab, only the graphics of the clicked element are outlined (see 4.1)</td>
 </tr>
 </tbody>
 </table></div>

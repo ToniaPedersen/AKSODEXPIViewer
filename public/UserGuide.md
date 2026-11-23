@@ -2,7 +2,7 @@
 
 A browser-based viewer and validation tool for legacy **DEXPI 1.4 / Proteus 4.1.1** XML files, rendered and checked using **DEXPI 2.x profile** symbols, classes and attributes by way of a loaded `DiscProfile.xml`.
 
-Developed by **Tonia Pedersen**. Version **2.11**. See `ChangeLog_2.10_to_2.11.md` for what changed since 2.10.
+Developed by **Tonia Pedersen**. Version **2.12**. See `ChangeLog_2.11_to_2.12.md` for what changed since 2.11.
 
 ---
 
@@ -26,7 +26,7 @@ Developed by **Tonia Pedersen**. Version **2.11**. See `ChangeLog_2.10_to_2.11.m
 The viewer reads a Proteus 4.1.1 / DEXPI 1.4 XML file and provides three things at once:
 
 - **Graphical rendering** — the P&ID is drawn directly from the XML: symbols, piping and signal lines, labels, heat-trace overlays and connectors, using the symbol geometry of the loaded profile where one is supplied.
-- **Object model exploration** — a containment tree of every object, with its properties, references, connectivity, symbol placement and raw `ComponentClass`.
+- **Object model exploration** — a containment tree of every object (the conceptual model), with its properties, references, connectivity, symbol placement and raw `ComponentClass`, and a second tree of the drawing structure (the graphical model) linked to the drawing element by element.
 - **Validation** — two engines behind one issue list: the **ProteusPIDSchema 4.1.1 disc.xsd** schema check, and a model/profile check of classes, attributes, enumerations, cardinality, symbol usage and geometry against the **DEXPI 1.4 information model** (taken from the official DEXPI P&ID Specification 1.4 XMI) and the loaded **DiscProfile.xml**.
 
 Everything runs in the browser — no server, and no file of yours leaves the machine. The single request the app makes to the network is for the default `DiscProfile.xml` it loads at startup (see [2.2](#22-loading-files)); the XML files you open, and the folders you validate, are read locally and are never sent anywhere.
@@ -87,12 +87,34 @@ The side panels collapse with the `<` / `>` button in their header, giving the d
 
 ### 4.1 Topology tab
 
-The full object model as an expandable tree, organised by containment (e.g. `PlantModel` → `PipingNetworkSystem` → `PipingNetworkSegment`).
+Two buttons at the top of the tab choose the tree:
 
-- **Search** — filters the tree live on tag, type, object ID or persistent identifier.
-- **Expand all / Collapse all** — the whole tree in one click. The object count is shown on the right.
+| Button | Tree |
+|---|---|
+| **Conceptual model** (default) | The full object model, organised by containment (e.g. `PlantModel` → `PipingNetworkSystem` → `PipingNetworkSegment`). |
+| **Graphical model** | The drawing structure of the file: every element that draws something, nested as in the XML (see below). |
 
-Clicking a node selects it: the matching graphics are highlighted in the drawing and the right panel fills with its details.
+- **Search** — filters the shown tree live on tag, type, object ID or persistent identifier; in the graphical model also on ComponentName and the ID of the item a node stands for.
+- **Expand all / Collapse all** — the shown tree in one click; each tree keeps its own expanded nodes. The count on the right is for the shown tree (`… objects` or `… graphical objects`).
+
+**Conceptual model:** clicking a node selects it: the matching graphics are highlighted in the drawing and the right panel fills with its details.
+
+#### Graphical model
+
+A Proteus 4.1.1 file has no separate diagram part, as a DEXPI 2.0 file has: every item carries its own graphics. The graphical model is therefore the file's XML nesting from `<PlantModel>`, kept only where something is drawn:
+
+- symbol placements — any element with a `ComponentName` and a `<Position>`;
+- `<Label>`s, with their `<Text>`s and leader `<PolyLine>`s;
+- `<CenterLine>`s;
+- and every element that contains one of these (e.g. a `PipingNetworkSystem` → `PipingNetworkSegment` → `CenterLine`).
+
+`<ShapeCatalogue>` definitions are not included. A node shows the item's tag/label (as in the conceptual tree) with its ComponentName when that differs, a Text its string in quotes, a leader PolyLine "Leader line", and the type badge on the right is the XML element name (`Equipment`, `Label`, `CenterLine`, …). Hover a node to see its element name, ComponentName, ID and the item it stands for.
+
+The graphical tree and the drawing are linked both ways:
+
+- **Tree → drawing:** clicking a node highlights exactly the graphics drawn from that element and the elements under it. A `<Text>` highlights only that text; an `Equipment` highlights its symbol, its labels and everything nested in it. The right panel shows the item the node stands for, or the item of its nearest enclosing element. Nodes that stand for no item (`PlantModel`, `Drawing`) are grey.
+- **Drawing → tree:** clicking a symbol, line or label in the drawing selects its item and the graphical node it was drawn from; the tree expands down to that node and scrolls it into view.
+- Any other selection (validation list, right panel, conceptual tree) clears the graphical node selection, and the drawing goes back to highlighting the selected item.
 
 ### 4.2 Validation tab
 
@@ -189,7 +211,7 @@ The drawing number, name and subtitle from the file are shown at the top left of
 | Zoom | Scroll the mouse wheel over the drawing (zooms toward the cursor) |
 | Pan | Drag with the left or middle mouse button. A click without moving the mouse still selects |
 | Fit to window | **Fit** button, or double-click the drawing |
-| Select | Click a symbol or line — it is outlined red (orange for labels) |
+| Select | Click a symbol or line — it is outlined red (orange for labels). With **Graphical model** shown in the Topology tab, only the graphics of the clicked element are outlined (see 4.1) |
 
 ### 5.2 Toolbar controls
 

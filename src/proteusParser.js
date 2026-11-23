@@ -1616,6 +1616,7 @@ function buildProteusGraphics(elementById, symbolMap, shapeCatalogue, embeddedSh
                         kind: "symbolUsage", key: `sym_${id}`, representedId: id, elementRole: "symbol",
                         symbol, variant, position: { x: pos.x, y: pos.y }, rotation: pos.rotation,
                         scaleX: scale.x, scaleY: scale.y, isMirrored: pos.isMirrored,
+                        srcNode: el,
                         // A <Label> placing a tag bubble (e.g. ND0248B) takes its heat-trace
                         // ring from the object it labels - see isHeatTraceRingLabel().
                         ...(el.tagName === "Label" ? { htOwnerId: resolveLabelOwnerId(el, id, elementById) } : {}),
@@ -1766,7 +1767,7 @@ function buildProteusGraphics(elementById, symbolMap, shapeCatalogue, embeddedSh
                 // angle and swaps the Justification-derived alignment to match.
                 const orient = tPos ? readableLabelOrientation(tPos.rotation, j.horizontal, j.vertical) : { rotation: 0, horizontal: j.horizontal, vertical: j.vertical };
                 elements.push({
-                    kind: "primitive", key: `lbl_${id}_${li}_${ti}`, representedId, elementRole: "label", labelGroupId,
+                    kind: "primitive", key: `lbl_${id}_${li}_${ti}`, representedId, elementRole: "label", labelGroupId, srcNode: textEl,
                     primitive: {
                         kind: "text", key: `lbltxt_${id}_${li}_${ti}`,
                         position: tPos ? { x: tPos.x, y: tPos.y } : { x: 0, y: 0 },
@@ -1794,7 +1795,7 @@ function buildProteusGraphics(elementById, symbolMap, shapeCatalogue, embeddedSh
                 }));
                 if (points.length < 2) return;
                 elements.push({
-                    kind: "primitive", key: `lblleader_${id}_${li}_${pli}`, representedId, elementRole: "label", labelGroupId, isSymbolLabel, isNoteLabel: hasNoteText,
+                    kind: "primitive", key: `lblleader_${id}_${li}_${pli}`, representedId, elementRole: "label", labelGroupId, isSymbolLabel, isNoteLabel: hasNoteText, srcNode: plEl,
                     primitive: { kind: "polyline", key: `lblleaderprim_${id}_${li}_${pli}`, points, stroke: { color: "#000000", width: 0.25, dashArray: "" } },
                 });
             });
@@ -1835,7 +1836,7 @@ function buildProteusGraphics(elementById, symbolMap, shapeCatalogue, embeddedSh
                 const wx = orient.x, wy = orient.y;
                 const displayText = stacked ? Array.from(text).join("\n") : text;
                 elements.push({
-                    kind: "primitive", key: `lbltpl_${id}_${li}`, representedId: ownerId, elementRole: "label", labelGroupId: id,
+                    kind: "primitive", key: `lbltpl_${id}_${li}`, representedId: ownerId, elementRole: "label", labelGroupId: id, srcNode: el,
                     // this LabelTemplate's own attributes: "Mixed labels" draws it unless one of them is used by a label Text
                     templateAttrs: [...String(lt.text || "").matchAll(/(?:[A-Za-z]\w*:)?<([^<>]+)>/g)].map(m => m[1]),
                     primitive: {
@@ -1873,7 +1874,7 @@ function buildProteusGraphics(elementById, symbolMap, shapeCatalogue, embeddedSh
             if (points.length < 2) return;
             const representedId = isSegmentCenterLine ? resolveCenterLineId(clEl, id, ci) : id;
             elements.push({
-                kind: "primitive", key: `cl_${id}_${ci}`, representedId, elementRole: "connector",
+                kind: "primitive", key: `cl_${id}_${ci}`, representedId, elementRole: "connector", srcNode: clEl,
                 signalConveyingType: signalConveyingType || undefined,
                 primitive: { kind: "polyline", key: `clprim_${id}_${ci}`, points, stroke: { color: "#000000", width: 0.25, dashArray } },
                 // Bridges this polyline to its owning PipingNetworkSegment's id for
@@ -1893,6 +1894,76 @@ function buildProteusGraphics(elementById, symbolMap, shapeCatalogue, embeddedSh
 // ---------------------------------------------------------------------------
 // Top-level entry point
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Graphical model topology
+// ---------------------------------------------------------------------------
+
+// A Proteus 4.1.1 file has no separate Diagram part (unlike DEXPI 2.0): each
+// item carries its own graphics. The graphical model tree is therefore the
+// file's XML nesting from <PlantModel>, kept only where something is drawn:
+// symbol placements (ComponentName + Position), <Label>s with their <Text>s
+// and leader <PolyLine>s, and <CenterLine>s, plus every element that contains
+// one of them. ShapeCatalogue definitions are left out. Nodes have the same
+// shape as the conceptual tree's (see buildTree) with synthetic "g:" ids;
+// `representsId` is the item the node itself stands for and `selectId` the
+// nearest one up the tree (what a click selects). `domToNodeId` (optional)
+// receives element -> node id, used to link drawn elements to their node.
+const GRAPHICAL_SKIP_TAGS = new Set(["ShapeCatalogue", "GenericAttributes", "GenericAttribute", "Association", "PersistentID",
+    "Position", "Scale", "Extent", "Presentation", "Coordinate", "ConnectionPoints", "Connection", "MetaData"]);
+function isGraphicalSource(el) {
+    const t = el.tagName;
+    if (t === "CenterLine" || t === "Label") return true;
+    if (t === "Text" || t === "PolyLine") return !!el.parentNode && el.parentNode.tagName === "Label";
+    return !!el.getAttribute("ComponentName") && directChildrenByTag(el, "Position").length > 0;
+}
+export function buildProteusGraphicalTree(mainDoc, treeMap = new Map(), domToNodeId = null) {
+    const root = mainDoc.documentElement;
+    if (!root) return null;
+    function describe(el, ownId) {
+        const t = el.tagName;
+        const cn = el.getAttribute("ComponentName") || "";
+        if (t === "Text") {
+            const str = el.getAttribute("String");
+            return str ? `"${str}"` : "(text)";
+        }
+        if (t === "PolyLine") return "Leader line";
+        if (t === "CenterLine") return "CenterLine";
+        const conceptual = ownId ? treeMap.get(ownId) : null;
+        const base = conceptual ? conceptual.label : (ownId || (t === "Label" ? "Label" : t));
+        return cn && cn !== base ? `${base} (${cn})` : base;
+    }
+    function walk(el, inheritedSelect, path) {
+        if (GRAPHICAL_SKIP_TAGS.has(el.tagName)) return null;
+        const ownId = el.getAttribute("ID") || null;
+        const representsId = ownId && treeMap.has(ownId) ? ownId : null;
+        const selectId = representsId || inheritedSelect || null;
+        const children = [];
+        Array.from(el.children || []).forEach((child, i) => {
+            const c = walk(child, selectId, `${path}/${child.tagName}:${i}`);
+            if (c) children.push(c);
+        });
+        if (el !== root && !isGraphicalSource(el) && !children.length) return null;
+        const id = `g:${path}`;
+        if (domToNodeId) domToNodeId.set(el, id);
+        return {
+            id, objectId: null, graphicalId: ownId, type: el.tagName, componentName: el.getAttribute("ComponentName") || "",
+            label: el === root ? "Drawing (PlantModel)" : describe(el, ownId),
+            representsId, selectId, tagName: "", subTagName: "", loopNum: "", componentClass: el.getAttribute("ComponentClass") || null,
+            data: [], persistentIdentifiers: [], refs: [], children,
+        };
+    }
+    return walk(root, null, "r");
+}
+
+// Ids of the graphical-tree nodes that must be expanded to reveal every node
+// standing for `targetId`.
+export function findGraphicalAncestors(node, targetId, trail = [], out = []) {
+    if (!node) return out;
+    if (node.representsId === targetId) out.push(...trail.map(t => t.id));
+    node.children.forEach(child => findGraphicalAncestors(child, targetId, [...trail, node], out));
+    return out;
+}
 
 export function parseProteusPackage(mainXml, discProfileXml) {
     const parser = new DOMParser();
@@ -1938,9 +2009,34 @@ export function parseProteusPackage(mainXml, discProfileXml) {
     const connectivityMap = buildConnectivityMap(flatTree);
     const heatTraceSet = buildHeatTraceSet(tree, discDoc);
 
+    // Graphical model topology + the link between its nodes and the drawn
+    // elements: each drawn element remembers the XML element it was built
+    // from (srcNode, set in buildProteusGraphics), mapped here to its
+    // graphical node id. srcNode is dropped afterwards so element objects
+    // stay plain data (they are also posted to the compare worker). A node
+    // that stands for no item of its own (e.g. a segment's CenterLine, whose
+    // drawn line represents a synthetic CenterLine node) takes the item its
+    // drawn element represents.
+    const domToNodeId = new Map();
+    const diagramTree = buildProteusGraphicalTree(mainDoc, treeMap, domToNodeId);
+    const diagramFlat = diagramTree ? flattenTree(diagramTree) : [];
+    const diagramNodeMap = new Map(diagramFlat.map(n => [n.id, n]));
+    const diagramParent = new Map();
+    diagramFlat.forEach(n => n.children.forEach(c => diagramParent.set(c.id, n.id)));
+    graphics.elements.forEach(el => {
+        el.diagramNodeId = (el.srcNode && domToNodeId.get(el.srcNode)) || null;
+        delete el.srcNode;
+        const node = el.diagramNodeId ? diagramNodeMap.get(el.diagramNodeId) : null;
+        if (node && !node.representsId && el.representedId && treeMap.has(el.representedId)) {
+            node.representsId = el.representedId;
+            node.selectId = el.representedId;
+        }
+    });
+
     return {
         mainDoc, discDoc, tree, flatTree, treeMap, symbolMap, graphics, meta,
         connectivityMap, heatTraceSet,
+        diagramTree, diagramFlatCount: diagramFlat.length, diagramNodeMap, diagramParent,
         // DISC grid unit (1G, from the profile's Profile/Grid or the default) -
         // heat-trace overlays sit 1G outside the line / symbol outline.
         gridUnit: profileGridUnit(discDoc),

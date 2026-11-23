@@ -4,7 +4,7 @@ import {
     findAncestors, collectDescendantObjectIds, flattenTree,
     parseColor, isConnectivityRefProperty, isHeatTraceRingLabel, heatTraceRingOwnerId,
 } from "./dexpiParser.js";
-import { parseProteusPackage, SEGMENT_SYSTEM_MEMBERSHIP_REF_PROPERTIES, TREE_CONTAINMENT_REF_PROPERTIES } from "./proteusParser.js";
+import { parseProteusPackage, findGraphicalAncestors, SEGMENT_SYSTEM_MEMBERSHIP_REF_PROPERTIES, TREE_CONTAINMENT_REF_PROPERTIES } from "./proteusParser.js";
 import { validateProteusXsd } from "./xsdValidate.js";
 import { validateAgainstRdl } from "./rdlValidate.js";
 import { ISSUE_CODES, ALL_CODES } from "./issueCodes.js";
@@ -411,18 +411,26 @@ function renderPrimitive(primitive, key, textColorOverride = null, strokeMult = 
     return null;
 }
 
+// Selection highlight sizes in screen pixels (non-scaling-stroke): a wide translucent
+// halo plus a solid core, so a selected pipe/signal line stands out at any zoom.
+const SEL_HALO_PX = 9;
+const SEL_HALO_OPACITY = 0.35;
+const SEL_CORE_PX = 3;
 function highlightPrimitive(p, key, color) {
-    const sw = Math.max((p.stroke?.width || 0.25) * 2.5, 0.9);
-    if (p.kind === "polyline") return <polyline key={key} points={p.points.map(pt => `${pt.x},${pt.y}`).join(" ")} fill="none" stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" opacity="0.85" />;
-    if (p.kind === "polygon") return <polygon key={key} points={p.points.map(pt => `${pt.x},${pt.y}`).join(" ")} fill="none" stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" opacity="0.85" />;
-    if (p.kind === "circle") return <circle key={key} cx={p.center.x} cy={p.center.y} r={p.radius} fill="none" stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" opacity="0.85" />;
-    if (p.kind === "ellipse") return <ellipse key={key} cx={p.center.x} cy={p.center.y} rx={p.rx} ry={p.ry} fill="none" stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" opacity="0.85" />;
-    if (p.kind === "rect") return <rect key={key} x={p.center.x - p.width / 2} y={p.center.y - p.height / 2} width={p.width} height={p.height} fill="none" stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" opacity="0.85" />;
-    if (p.kind === "ellipseArc") {
-        const d = ellipseArcToPath(p.center.x, p.center.y, p.rx, p.ry, p.startAngle, p.endAngle, p.rotation);
-        return <path key={key} d={d} fill="none" stroke={color} strokeWidth={sw} vectorEffect="non-scaling-stroke" opacity="0.85" />;
-    }
-    return null;
+    const core = SEL_CORE_PX;
+    const shape = (sw, op, k) => {
+        const common = { key: k, fill: "none", stroke: color, strokeWidth: sw, vectorEffect: "non-scaling-stroke", opacity: op, strokeLinecap: "round", strokeLinejoin: "round" };
+        if (p.kind === "polyline") return <polyline {...common} points={p.points.map(pt => `${pt.x},${pt.y}`).join(" ")} />;
+        if (p.kind === "polygon") return <polygon {...common} points={p.points.map(pt => `${pt.x},${pt.y}`).join(" ")} />;
+        if (p.kind === "circle") return <circle {...common} cx={p.center.x} cy={p.center.y} r={p.radius} />;
+        if (p.kind === "ellipse") return <ellipse {...common} cx={p.center.x} cy={p.center.y} rx={p.rx} ry={p.ry} />;
+        if (p.kind === "rect") return <rect {...common} x={p.center.x - p.width / 2} y={p.center.y - p.height / 2} width={p.width} height={p.height} />;
+        if (p.kind === "ellipseArc") return <path {...common} d={ellipseArcToPath(p.center.x, p.center.y, p.rx, p.ry, p.startAngle, p.endAngle, p.rotation)} />;
+        return null;
+    };
+    const halo = shape(SEL_HALO_PX, SEL_HALO_OPACITY, `${key}_halo`);
+    if (!halo) return null;
+    return <g key={key} pointerEvents="none">{halo}{shape(core, 0.95, `${key}_core`)}</g>;
 }
 
 // Proteus centerline polylines (elementRole "connector"), unlike the "connectorLine" kind, so Line Boost is applied here too.
@@ -553,8 +561,9 @@ function ConnectorLineSvg({ el, nodePosMap, selected, connColor, boostPct, world
     const baseWidth = prim.stroke.width;
     // Unselected lines scale with the viewBox; clamp to >= MIN_STROKE_PX on screen.
     const minWorld = MIN_STROKE_PX * worldPerPx;
+    // Selected: non-scaling stroke, so the width is in screen pixels.
     const sw = selected
-        ? Math.max(baseWidth * 2, baseWidth + 0.4)
+        ? SEL_CORE_PX
         : Math.max(baseWidth * (boostPct / 100), minWorld);
     // Dash lengths stay in drawing mm from the authored width: only Line Boost
     // stretches them, never the MIN_STROKE_PX display clamp.
@@ -577,6 +586,7 @@ function ConnectorLineSvg({ el, nodePosMap, selected, connColor, boostPct, world
     const hideLine = SIGNAL_MARK_HIDE_LINE_TYPES.has(el.signalConveyingType);
     return (
         <g>
+            {selected && <polyline points={pts.map(p => `${p.x},${p.y}`).join(" ")} fill="none" stroke={color} strokeWidth={SEL_HALO_PX} opacity={SEL_HALO_OPACITY} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" pointerEvents="none" />}
             {!hideLine && <polyline points={pts.map(p => `${p.x},${p.y}`).join(" ")} fill="none" stroke={color} strokeWidth={sw} strokeDasharray={scaledDash || undefined} vectorEffect={(selected || connColor) ? "non-scaling-stroke" : "none"} />}
             {(selected || connColor) && (
                 <polygon
@@ -784,7 +794,7 @@ function SymbolGraphic({ el, selected, connHighlight, onSelect, boostPct, boostS
                        : connHighlight === "#8250df" ? "#f3e8ff"
                        : null;
     return (
-        <g data-dxf-layer={dxfLayerFor(el)} onClick={e => { e.stopPropagation(); if (el.representedId) onSelect(el.representedId); }} style={{ cursor: el.representedId ? "pointer" : "default" }}>
+        <g data-dxf-layer={dxfLayerFor(el)} onClick={e => { e.stopPropagation(); if (el.representedId || el.diagramNodeId) onSelect(el.representedId, el); }} style={{ cursor: el.representedId || el.diagramNodeId ? "pointer" : "default" }}>
             <g transform={transform}>
                 <rect x={hitX} y={hitY} width={hitW} height={hitH} fill="transparent" stroke="none" pointerEvents="all" />
             </g>
@@ -805,7 +815,7 @@ function PrimitiveGraphic({ el, selected, connHighlight, onSelect, nodePosMap, b
     const hlColor = selected ? (connHighlight || selectionColor(el.elementRole)) : connHighlight || null;
     const prim = el.primitive;
     return (
-        <g data-dxf-layer={dxfLayerFor(el)} onClick={e => { e.stopPropagation(); if (el.representedId) onSelect(el.representedId); }} style={{ cursor: el.representedId ? "pointer" : "default" }}>
+        <g data-dxf-layer={dxfLayerFor(el)} onClick={e => { e.stopPropagation(); if (el.representedId || el.diagramNodeId) onSelect(el.representedId, el); }} style={{ cursor: el.representedId || el.diagramNodeId ? "pointer" : "default" }}>
             {prim?.kind === "circle" && <circle cx={prim.center.x} cy={prim.center.y} r={prim.radius + hitPad} fill="transparent" stroke="none" pointerEvents="all" />}
             {prim?.kind === "ellipse" && <ellipse cx={prim.center.x} cy={prim.center.y} rx={prim.rx + hitPad} ry={prim.ry + hitPad} fill="transparent" stroke="none" pointerEvents="all" />}
             {prim?.kind === "rect" && <rect x={prim.center.x - prim.width / 2 - hitPad} y={prim.center.y - prim.height / 2 - hitPad} width={prim.width + hitPad * 2} height={prim.height + hitPad * 2} fill="transparent" stroke="none" pointerEvents="all" />}
@@ -836,25 +846,37 @@ function PrimitiveGraphic({ el, selected, connHighlight, onSelect, nodePosMap, b
 
 // ---------- Tree Node --------------------------------------------------------
 
-function TreeNode({ node, selectedId, onSelect, expanded, setExpanded, level }) {
+function TreeNode({ node, selectedId, onSelect, expanded, setExpanded, level, selectedGraphNodeId = null, onGraphSelect = null }) {
     const isOpen = expanded.has(node.id);
     const hasChildren = node.children.length > 0;
-    const isSelected = selectedId === node.objectId;
+    // Graphical-model nodes (see buildProteusGraphicalTree) have no objectId of
+    // their own: they select the item they (or an ancestor) stand for. In the
+    // graphical view a specific graphical node (picked in the tree or by
+    // clicking its element in the drawing) wins over "every node standing for
+    // the selected object".
+    const isGraphical = node.id.startsWith("g:");
+    const ownTarget = isGraphical ? node.representsId : node.objectId;
+    const isSelected = isGraphical && selectedGraphNodeId
+        ? selectedGraphNodeId === node.id
+        : !!ownTarget && selectedId === ownTarget;
     return (
         <div>
             <div
-                id={node.objectId ? `tree-node-${node.objectId}` : undefined}
-                onClick={() => { if (!node.objectId) return; onSelect(node.objectId); }}
-                style={{ padding: "3px 8px", paddingLeft: 8 + level * 14, background: isSelected ? "#dbeafe" : "transparent", cursor: "pointer", borderRadius: 4, marginBottom: 1, display: "flex", alignItems: "center", gap: 5 }}
+                id={!isGraphical && node.objectId ? `tree-node-${node.objectId}` : undefined}
+                data-sel-id={ownTarget || undefined}
+                data-gnode-id={isGraphical ? node.id : undefined}
+                title={isGraphical ? [`<${node.type}>`, node.componentName && `ComponentName: ${node.componentName}`, node.graphicalId && `ID: ${node.graphicalId}`, node.representsId && `Represents: ${node.representsId}`, !node.representsId && node.selectId && `(within ${node.selectId})`].filter(Boolean).join("\n") : undefined}
+                onClick={() => { if (isGraphical && onGraphSelect) { onGraphSelect(node); return; } if (!node.objectId) return; onSelect(node.objectId); }}
+                style={{ padding: "3px 8px", paddingLeft: 8 + level * 14, background: isSelected ? "#dbeafe" : "transparent", cursor: "pointer", color: isGraphical && !node.selectId ? "#57606a" : undefined, borderRadius: 4, marginBottom: 1, display: "flex", alignItems: "center", gap: 5 }}
             >
                 <span onClick={e => { e.stopPropagation(); if (!hasChildren) return; setExpanded(prev => { const n = new Set(prev); n.has(node.id) ? n.delete(node.id) : n.add(node.id); return n; }); }} style={{ width: 14, display: "inline-block", textAlign: "center", flexShrink: 0, color: "#888" }}>
                     {hasChildren ? (isOpen ? "▾" : "▸") : "·"}
                 </span>
                 <span style={{ fontWeight: isSelected ? 700 : 400, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{node.label}</span>
-                <span style={{ fontSize: 10, color: node.type.startsWith("Plant/Unmapped.") ? "#cf222e" : "#aaa", fontWeight: 400, flexShrink: 0, marginLeft: "auto" }} title={node.type}>{node.type.split(".").pop()}</span>
+                <span style={{ fontSize: 10, color: node.type.startsWith("Plant/Unmapped.") ? "#cf222e" : "#aaa", fontWeight: 400, flexShrink: 0, marginLeft: "auto" }} title={isGraphical ? undefined : node.type}>{node.type.split(".").pop()}</span>
             </div>
             {isOpen && node.children.map(child => (
-                <TreeNode key={child.id} node={child} selectedId={selectedId} onSelect={onSelect} expanded={expanded} setExpanded={setExpanded} level={level + 1} />
+                <TreeNode key={child.id} node={child} selectedId={selectedId} onSelect={onSelect} expanded={expanded} setExpanded={setExpanded} level={level + 1} selectedGraphNodeId={selectedGraphNodeId} onGraphSelect={onGraphSelect} />
             ))}
         </div>
     );
@@ -866,6 +888,12 @@ export default function App() {
     const [leftCollapsed, setLeftCollapsed] = useState(false);
     const [rightCollapsed, setRightCollapsed] = useState(false);
     const [leftTab, setLeftTab] = useState("topology");
+    // Topology tab view: "conceptual" (plant items) or "graphical" (the
+    // drawing structure of the file - see buildProteusGraphicalTree).
+    const [topologyView, setTopologyView] = useState("conceptual");
+    // Graphical tree node currently selected (tree click or drawing click);
+    // cleared by any other kind of selection (handleSelect).
+    const [selectedGraphNodeId, setSelectedGraphNodeId] = useState(null);
     const [rightTab, setRightTab] = useState("details");
     const [xsdStatus, setXsdStatus] = useState("idle"); // idle | running | done | error
     const [xsdResult, setXsdResult] = useState(null); // { valid, errors, rawOutput }
@@ -1176,7 +1204,9 @@ export default function App() {
             setFullBounds(b);
             setParsed(p);
             setSelectedId(p.tree.objectId);
-            setExpanded(new Set([p.tree.id, ...p.tree.children.slice(0, 5).map(c => c.id)]));
+            setSelectedGraphNodeId(null);
+            setExpanded(new Set([p.tree.id, ...p.tree.children.slice(0, 5).map(c => c.id),
+                ...(p.diagramTree ? [p.diagramTree.id] : [])]));
             setViewBox({ x: b.minX, y: b.minY, w: Math.max(100, b.maxX - b.minX), h: Math.max(100, b.maxY - b.minY) });
             setParseError("");
             // Loading (or re-parsing) a file resets draw-order overrides.
@@ -1940,18 +1970,19 @@ export default function App() {
         }
     }
 
+    const activeTree = parsed ? (topologyView === "graphical" ? parsed.diagramTree : parsed.tree) : null;
     const filteredTree = useMemo(() => {
-        if (!parsed) return null;
+        if (!activeTree) return null;
         const q = search.trim().toLowerCase();
-        if (!q) return parsed.tree;
+        if (!q) return activeTree;
         const filter = node => {
-            const terms = [node.label, node.objectId, node.type, node.tagName, ...node.persistentIdentifiers.map(p => p.value)].filter(Boolean);
+            const terms = [node.label, node.objectId, node.graphicalId, node.representsId, node.componentName, node.type, node.tagName, ...node.persistentIdentifiers.map(p => p.value)].filter(Boolean);
             const match = terms.some(v => String(v).toLowerCase().includes(q));
             const children = node.children.map(filter).filter(Boolean);
             return match || children.length ? { ...node, children } : null;
         };
-        return filter(parsed.tree);
-    }, [parsed, search]);
+        return filter(activeTree);
+    }, [activeTree, search]);
 
     const selectedNode = useMemo(() => parsed?.treeMap?.get(selectedId) || null, [parsed, selectedId]);
     // Associations on other objects that point at an object: id -> [{ from, property }].
@@ -2065,19 +2096,58 @@ export default function App() {
 
     const handleSelect = useCallback((id) => {
         if (!id) return;
+        setSelectedGraphNodeId(null);
         setSelectedId(id);
         setSearch("");
         if (parsed) {
             const ancestors = findAncestors(parsed.tree, id);
-            setExpanded(prev => new Set([...prev, ...ancestors]));
+            const graphicalAncestors = parsed.diagramTree ? findGraphicalAncestors(parsed.diagramTree, id) : [];
+            setExpanded(prev => new Set([...prev, ...ancestors, ...graphicalAncestors]));
         }
     }, [parsed]);
 
+    // Graphical tree <-> drawing link. Selecting a graphical node selects the
+    // item it (or its nearest ancestor) stands for, and marks the node itself
+    // so the drawing highlights exactly the elements built from it and its
+    // sub-nodes. Clicking an element in the drawing does the reverse: selects
+    // its item and the graphical node it came from, expanding the graphical
+    // tree down to it.
+    const selectGraphNode = useCallback((nodeId) => {
+        if (!parsed?.diagramNodeMap || !nodeId) return;
+        const node = parsed.diagramNodeMap.get(nodeId);
+        if (!node) return;
+        if (node.selectId) handleSelect(node.selectId);
+        setSelectedGraphNodeId(nodeId);
+        const chain = [];
+        for (let p = parsed.diagramParent.get(nodeId); p; p = parsed.diagramParent.get(p)) chain.push(p);
+        if (chain.length) setExpanded(prev => new Set([...prev, ...chain]));
+    }, [parsed, handleSelect]);
+    const handleGraphTreeSelect = useCallback(node => selectGraphNode(node.id), [selectGraphNode]);
+    const handleDrawingSelect = useCallback((id, el) => {
+        if (id) handleSelect(id);
+        if (el?.diagramNodeId) selectGraphNode(el.diagramNodeId);
+    }, [handleSelect, selectGraphNode]);
+
+    // Every drawn-element source node under the selected graphical node.
+    const graphHighlightNodeIds = useMemo(() => {
+        if (topologyView !== "graphical" || !selectedGraphNodeId || !parsed?.diagramNodeMap) return null;
+        const root = parsed.diagramNodeMap.get(selectedGraphNodeId);
+        if (!root) return null;
+        const ids = new Set();
+        const walk = n => { ids.add(n.id); n.children.forEach(walk); };
+        walk(root);
+        return ids;
+    }, [topologyView, selectedGraphNodeId, parsed]);
+
     useEffect(() => {
-        if (!selectedId) return;
-        const h = requestAnimationFrame(() => { document.getElementById(`tree-node-${selectedId}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }); });
+        if (!selectedId && !selectedGraphNodeId) return;
+        const h = requestAnimationFrame(() => {
+            const el = (topologyView === "graphical" && selectedGraphNodeId && document.querySelector(`[data-gnode-id="${CSS.escape(selectedGraphNodeId)}"]`))
+                || (selectedId && document.querySelector(`[data-sel-id="${CSS.escape(selectedId)}"]`));
+            el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
         return () => cancelAnimationFrame(h);
-    }, [selectedId]);
+    }, [selectedId, selectedGraphNodeId, topologyView]);
 
     useEffect(() => {
         const el = svgViewportRef.current;
@@ -2102,8 +2172,14 @@ export default function App() {
         return () => { if (bgObjectUrlRef.current) URL.revokeObjectURL(bgObjectUrlRef.current); };
     }, []);
 
-    function expandAll() { if (!parsed) return; const ids = new Set(); flattenTree(parsed.tree).forEach(n => ids.add(n.id)); setExpanded(ids); }
-    function collapseAll() { if (!parsed) return; setExpanded(new Set([parsed.tree.id])); }
+    // Expand/collapse act on the tree currently shown, keeping the other
+    // view's expansion state untouched (graphical node ids all start with "g:").
+    function expandAll() { if (!activeTree) return; setExpanded(prev => { const ids = new Set(prev); flattenTree(activeTree).forEach(n => ids.add(n.id)); return ids; }); }
+    function collapseAll() {
+        if (!activeTree) return;
+        const ids = new Set(); flattenTree(activeTree).forEach(n => ids.add(n.id));
+        setExpanded(prev => new Set([...[...prev].filter(id => !ids.has(id)), activeTree.id]));
+    }
 
     // The overlay is placed in the drawing's coordinate space (fullBounds) as an <image> inside the same <svg viewBox=...>, so it pans/zooms with the drawing.
     const boundsW = Math.max(1, fullBounds.maxX - fullBounds.minX);
@@ -2176,7 +2252,7 @@ export default function App() {
                     <div style={S.toolbar}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 6 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                                <div style={{ fontWeight: 700, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>DEXPI 1.4 / DISC Profile Viewer <span style={{ fontWeight: 400, fontSize: 12, color: "#57606a" }} title={`Version ${APP_VERSION}`}>v{APP_VERSION.split(".").slice(0, 2).join(".")}</span></div>
+                                <div style={{ fontWeight: 700, fontSize: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>DEXPI 1.4 Verificator <span style={{ fontWeight: 400, fontSize: 12, color: "#57606a" }} title={`Version ${APP_VERSION}`}>v{APP_VERSION.split(".").slice(0, 2).join(".")}</span></div>
                                 {/* Opens public/UserGuide.html in a new tab; the app keeps its state. */}
                                 <a
                                     href={`${import.meta.env.BASE_URL}UserGuide.html`}
@@ -2298,17 +2374,27 @@ export default function App() {
                             <div style={{ padding: "6px 10px", borderBottom: "1px solid #eef2f6" }}>
                                 <input style={S.input} placeholder="Search tag, type, ID, persistent ID..." value={search} onChange={e => setSearch(e.target.value)} />
                             </div>
+                            <div style={{ padding: "4px 8px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 0 }} role="group" aria-label="Topology view">
+                                {[["conceptual", "Conceptual model", "Plant items, organised by containment"],
+                                    ["graphical", "Graphical model", "Drawing structure of the file: symbol placements, labels and their texts, leader lines and centerlines, as nested in the XML"]].map(([v, label, tip], i) => (
+                                    <button key={v} title={tip} aria-pressed={topologyView === v} onClick={() => setTopologyView(v)}
+                                        style={{ ...S.btnSmall, flex: 1, borderRadius: i === 0 ? "4px 0 0 4px" : "0 4px 4px 0", marginLeft: i ? -1 : 0,
+                                            background: topologyView === v ? "#0969da" : "white", color: topologyView === v ? "white" : "#24292f",
+                                            borderColor: topologyView === v ? "#0969da" : undefined, fontWeight: topologyView === v ? 600 : 400 }}>{label}</button>
+                                ))}
+                            </div>
                             <div style={{ padding: "4px 8px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 6 }}>
                                 <button style={S.btnSmall} onClick={expandAll}>Expand all</button>
                                 <button style={S.btnSmall} onClick={collapseAll}>Collapse all</button>
-                                {parsed && <span style={{ fontSize: 12, color: "#888", marginLeft: "auto" }}>{parsed.flatTree.length} objects</span>}
+                                {parsed && <span style={{ fontSize: 12, color: "#888", marginLeft: "auto" }}>{topologyView === "graphical" ? `${parsed.diagramFlatCount} graphical objects` : `${parsed.flatTree.length} objects`}</span>}
                             </div>
                             <div style={{ padding: 6 }}>
                                 {parseError && <div style={{ color: "#cf222e", padding: 8, fontSize: 13 }}>{parseError}</div>}
                                 {filteredTree ? (
-                                    <TreeNode node={filteredTree} selectedId={selectedId} onSelect={handleSelect} expanded={expanded} setExpanded={setExpanded} level={0} />
+                                    <TreeNode node={filteredTree} selectedId={selectedId} onSelect={handleSelect} expanded={expanded} setExpanded={setExpanded} level={0}
+                                        selectedGraphNodeId={topologyView === "graphical" ? selectedGraphNodeId : null} onGraphSelect={handleGraphTreeSelect} />
                                 ) : (
-                                    !parseError && <div style={{ color: "#888", fontSize: 13, padding: 8 }}>Load both files to view the topology.</div>
+                                    !parseError && <div style={{ color: "#888", fontSize: 13, padding: 8 }}>{parsed && search.trim() ? "No matches." : "Load both files to view the topology."}</div>
                                 )}
                             </div>
                         </div>
@@ -2898,11 +2984,13 @@ export default function App() {
                             // drawnElements: paintOrderElements (so "Send to Back" overrides affect both paint and click order) filtered by the
                             // Profile labels / Mixed labels checkboxes - see its useMemo.
                             .map(el => {
-                            const isSelected = !cleanExport && !!el.representedId && selectedRepresentedIds.has(el.representedId);
+                            const isSelected = !cleanExport && (graphHighlightNodeIds
+                                ? !!el.diagramNodeId && graphHighlightNodeIds.has(el.diagramNodeId)
+                                : !!el.representedId && selectedRepresentedIds.has(el.representedId));
                             const ch = connectivityHighlight;
                             const connColor = !cleanExport && el.representedId ? (ch.upstream.has(el.representedId) ? "#0969da" : ch.downstream.has(el.representedId) ? "#1a7f37" : ch.group.has(el.representedId) ? "#8250df" : null) : null;
-                            if (el.kind === "symbolUsage") return <SymbolGraphic key={el.key} el={el} selected={isSelected} connHighlight={connColor} onSelect={handleSelect} boostPct={lineBoostPct} boostSymbolOutlines={boostSymbolOutlines} />;
-                            return <PrimitiveGraphic key={el.key} el={el} selected={isSelected} connHighlight={connColor} onSelect={handleSelect} nodePosMap={parsed.graphics.nodePosMap} boostPct={lineBoostPct} boostSymbolOutlines={boostSymbolOutlines} showProfileLabels={showProfileLabels} worldPerPx={worldPerPx} />;
+                            if (el.kind === "symbolUsage") return <SymbolGraphic key={el.key} el={el} selected={isSelected} connHighlight={connColor} onSelect={handleDrawingSelect} boostPct={lineBoostPct} boostSymbolOutlines={boostSymbolOutlines} />;
+                            return <PrimitiveGraphic key={el.key} el={el} selected={isSelected} connHighlight={connColor} onSelect={handleDrawingSelect} nodePosMap={parsed.graphics.nodePosMap} boostPct={lineBoostPct} boostSymbolOutlines={boostSymbolOutlines} showProfileLabels={showProfileLabels} worldPerPx={worldPerPx} />;
                         })}
                         </g>
                         {/* Heat-trace overlays: rendered on top, only when a DiscProfile.xml is loaded and at least one object has an active HeatTracingType. */}
