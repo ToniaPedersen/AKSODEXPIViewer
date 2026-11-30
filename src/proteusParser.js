@@ -474,6 +474,15 @@ export const SEGMENT_SYSTEM_MEMBERSHIP_REF_PROPERTIES = new Set([
 // propagation.
 export const TREE_CONTAINMENT_REF_PROPERTIES = new Set(["is a part of", "is a collection including"]);
 
+// Connectivity refs implied by geometry (rule 4 CenterLine end matching and
+// rule 5 coincident nodes) rather than stated by an explicit
+// <Connection FromID/ToID> in the file. Kept in connectivityMap (validation,
+// Connectivity tab) but left out of explicitConnectivityMap, which drives the
+// drawing's connectivity highlight.
+export const IMPLIED_CONNECTIVITY_REF_PROPERTIES = new Set([
+    "upstream (CenterLine)", "downstream (CenterLine)", "adjacent (Piping)",
+]);
+
 // Coordinate-matching tolerance (drawing units) used by rule 4 below.
 const CENTERLINE_MATCH_TOLERANCE = 0.001;
 
@@ -786,6 +795,23 @@ function buildTree(mainDoc, classIndex, dataPropIndex) {
         if (fromId && toId && nodesById.has(fromId) && nodesById.has(toId)) {
             nodesById.get(fromId).refs.push({ property: "downstream (Connection)", objects: [toId] });
             nodesById.get(toId).refs.push({ property: "upstream (Connection)", objects: [fromId] });
+        }
+        // The element holding the <Connection> (PipingNetworkSegment or
+        // InformationFlow, e.g. a SignalConveyingFunction) sits between
+        // FromID and ToID: FromID -> container -> ToID, so selecting the
+        // segment/signal line itself shows its explicit source and target.
+        const container = conn.parentElement;
+        const containerId = container && container.getAttribute ? container.getAttribute("ID") : null;
+        const containerNode = containerId ? nodesById.get(containerId) : null;
+        if (containerNode) {
+            if (fromId && fromId !== containerId && nodesById.has(fromId)) {
+                containerNode.refs.push({ property: "upstream (Connection)", objects: [fromId] });
+                nodesById.get(fromId).refs.push({ property: "downstream (Connection)", objects: [containerId] });
+            }
+            if (toId && toId !== containerId && nodesById.has(toId)) {
+                containerNode.refs.push({ property: "downstream (Connection)", objects: [toId] });
+                nodesById.get(toId).refs.push({ property: "upstream (Connection)", objects: [containerId] });
+            }
         }
     });
 
@@ -2007,6 +2033,9 @@ export function parseProteusPackage(mainXml, discProfileXml) {
     };
 
     const connectivityMap = buildConnectivityMap(flatTree);
+    // Highlight map: only explicit <Connection FromID/ToID> (and other
+    // non-geometric) refs, no CenterLine/coincident-node inferences.
+    const explicitConnectivityMap = buildConnectivityMap(flatTree, IMPLIED_CONNECTIVITY_REF_PROPERTIES);
     const heatTraceSet = buildHeatTraceSet(tree, discDoc);
 
     // Graphical model topology + the link between its nodes and the drawn
@@ -2035,7 +2064,7 @@ export function parseProteusPackage(mainXml, discProfileXml) {
 
     return {
         mainDoc, discDoc, tree, flatTree, treeMap, symbolMap, graphics, meta,
-        connectivityMap, heatTraceSet,
+        connectivityMap, explicitConnectivityMap, heatTraceSet,
         diagramTree, diagramFlatCount: diagramFlat.length, diagramNodeMap, diagramParent,
         // DISC grid unit (1G, from the profile's Profile/Grid or the default) -
         // heat-trace overlays sit 1G outside the line / symbol outline.

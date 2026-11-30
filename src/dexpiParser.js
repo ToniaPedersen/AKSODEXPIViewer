@@ -749,7 +749,9 @@ export function isConnectivityRefProperty(property) {
         || prop.includes("function") || prop.includes("member") || prop.includes("piping") || prop.includes("instrument");
 }
 
-export function buildConnectivityMap(flatTree) {
+// excludeProperties (optional Set of ref.property names) leaves those refs out,
+// e.g. the geometry-implied Proteus refs when building the highlight map.
+export function buildConnectivityMap(flatTree, excludeProperties = null) {
     const map = new Map();
     const ensure = id => {
         if (!map.has(id)) map.set(id, { upstream: new Set(), downstream: new Set(), group: new Set() });
@@ -759,6 +761,7 @@ export function buildConnectivityMap(flatTree) {
         if (!node.objectId) return;
         const n = ensure(node.objectId);
         node.refs.forEach(ref => {
+            if (excludeProperties && excludeProperties.has(ref.property)) return;
             const prop = ref.property.toLowerCase();
             ref.objects.forEach(targetId => {
                 ensure(targetId);

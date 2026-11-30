@@ -246,6 +246,8 @@ const S = {
     rCollapsed: { borderLeft: "1px solid #d0d7de", background: "#f6f8fa", display: "flex", alignItems: "center", justifyContent: "center" },
     toolbar: { padding: "10px 12px", borderBottom: "1px solid #d0d7de", background: "#f6f8fa", flexShrink: 0 },
     scroll: { flex: 1, overflow: "auto" },
+    // Header block of a left-panel tab (search, toolbars, filters) that stays pinned while the list below it scrolls.
+    stickyTop: { position: "sticky", top: 0, zIndex: 2, background: "#fff" },
     section: { padding: 12, borderBottom: "1px solid #eef2f6" },
     btn: { padding: "6px 10px", border: "1px solid #c7ced6", background: "white", borderRadius: 6, cursor: "pointer", fontSize: 13 },
     btnSmall: { padding: "3px 7px", border: "1px solid #c7ced6", background: "white", borderRadius: 4, cursor: "pointer", fontSize: 12 },
@@ -1024,8 +1026,11 @@ export default function App() {
     const [elemProgress, setElemProgress] = useState(null);
 
     const connectivityHighlight = useMemo(() => {
-        if (!showConnectivity || !selectedId || !parsed?.connectivityMap) return { upstream: new Set(), downstream: new Set(), group: new Set() };
-        return parsed.connectivityMap.get(selectedId) || { upstream: new Set(), downstream: new Set(), group: new Set() };
+        // Explicit from/to (source/target) connections only; the Proteus parser's
+        // geometry-implied CenterLine/coincident-node links are not highlighted.
+        const map = parsed?.explicitConnectivityMap || parsed?.connectivityMap;
+        if (!showConnectivity || !selectedId || !map) return { upstream: new Set(), downstream: new Set(), group: new Set() };
+        return map.get(selectedId) || { upstream: new Set(), downstream: new Set(), group: new Set() };
     }, [showConnectivity, selectedId, parsed]);
 
     // DEXPI validation (rdlValidate.js): cross-references the file against the static DEXPI 1.4 model and the loaded DiscProfile.xml.
@@ -2371,22 +2376,30 @@ export default function App() {
 
                     {leftTab === "topology" && (
                         <div style={S.scroll}>
+                            <div style={S.stickyTop}>
                             <div style={{ padding: "6px 10px", borderBottom: "1px solid #eef2f6" }}>
                                 <input style={S.input} placeholder="Search tag, type, ID, persistent ID..." value={search} onChange={e => setSearch(e.target.value)} />
                             </div>
-                            <div style={{ padding: "4px 8px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 0 }} role="group" aria-label="Topology view">
-                                {[["conceptual", "Conceptual model", "Plant items, organised by containment"],
-                                    ["graphical", "Graphical model", "Drawing structure of the file: symbol placements, labels and their texts, leader lines and centerlines, as nested in the XML"]].map(([v, label, tip], i) => (
-                                    <button key={v} title={tip} aria-pressed={topologyView === v} onClick={() => setTopologyView(v)}
-                                        style={{ ...S.btnSmall, flex: 1, borderRadius: i === 0 ? "4px 0 0 4px" : "0 4px 4px 0", marginLeft: i ? -1 : 0,
-                                            background: topologyView === v ? "#0969da" : "white", color: topologyView === v ? "white" : "#24292f",
-                                            borderColor: topologyView === v ? "#0969da" : undefined, fontWeight: topologyView === v ? 600 : 400 }}>{label}</button>
-                                ))}
-                            </div>
-                            <div style={{ padding: "4px 8px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 6 }}>
-                                <button style={S.btnSmall} onClick={expandAll}>Expand all</button>
-                                <button style={S.btnSmall} onClick={collapseAll}>Collapse all</button>
+                            <div style={{ padding: "4px 8px", borderBottom: "1px solid #eef2f6", display: "flex", alignItems: "center", gap: 4 }}>
+                                <div style={{ display: "flex" }} role="group" aria-label="Topology view">
+                                    {[["conceptual", "Conceptual model: plant items, organised by containment",
+                                        <svg key="c" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="5.5" y="1.5" width="5" height="4" rx="0.5" /><rect x="1.5" y="10.5" width="5" height="4" rx="0.5" /><rect x="9.5" y="10.5" width="5" height="4" rx="0.5" /><path d="M8 5.5v2.5M4 10.5V8h8v2.5" /></svg>],
+                                      ["graphical", "Graphical model: drawing structure of the file: symbol placements, labels and their texts, leader lines and centerlines, as nested in the XML",
+                                        <svg key="g" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="4.5" cy="11.5" r="3" /><rect x="8.5" y="1.5" width="6" height="6" rx="0.5" /><path d="M1.5 3.5l4-2M7 13l7.5-3" /></svg>]].map(([v, tip, icon], i) => (
+                                        <button key={v} title={tip} aria-label={tip} aria-pressed={topologyView === v} onClick={() => setTopologyView(v)}
+                                            style={{ ...S.btnSmall, display: "flex", alignItems: "center", padding: "3px 6px", borderRadius: i === 0 ? "4px 0 0 4px" : "0 4px 4px 0", marginLeft: i ? -1 : 0,
+                                                background: topologyView === v ? "#0969da" : "white", color: topologyView === v ? "white" : "#24292f",
+                                                borderColor: topologyView === v ? "#0969da" : undefined }}>{icon}</button>
+                                    ))}
+                                </div>
+                                <button style={{ ...S.btnSmall, display: "flex", alignItems: "center", padding: "3px 6px", marginLeft: 4 }} onClick={expandAll} title="Expand all" aria-label="Expand all">
+                                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 6l4-4 4 4M4 10l4 4 4-4" /></svg>
+                                </button>
+                                <button style={{ ...S.btnSmall, display: "flex", alignItems: "center", padding: "3px 6px" }} onClick={collapseAll} title="Collapse all" aria-label="Collapse all">
+                                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M4 2l4 4 4-4M4 14l4-4 4 4" /></svg>
+                                </button>
                                 {parsed && <span style={{ fontSize: 12, color: "#888", marginLeft: "auto" }}>{topologyView === "graphical" ? `${parsed.diagramFlatCount} graphical objects` : `${parsed.flatTree.length} objects`}</span>}
+                            </div>
                             </div>
                             <div style={{ padding: 6 }}>
                                 {parseError && <div style={{ color: "#cf222e", padding: 8, fontSize: 13 }}>{parseError}</div>}
@@ -2429,6 +2442,7 @@ export default function App() {
                             )}
                             {!validationRunning && validationStarted && (xsdResult || rdlResult) && (
                                 <>
+                                    <div style={S.stickyTop}>
                                     {xsdResult?.filteredOut?.count > 0 && (
                                         <div style={{ padding: "6px 10px", fontSize: 11, color: "#57606a", background: "#f6f8fa", borderBottom: "1px solid #eef2f6" }} title={xsdResult.filteredOut.sets.join(", ")}>
                                             {xsdResult.filteredOut.count} non-DEXPI attribute group{xsdResult.filteredOut.count === 1 ? "" : "s"} ({xsdResult.filteredOut.sets.length} vendor Set{xsdResult.filteredOut.sets.length === 1 ? "" : "s"}) excluded from XSD validation — only Set="DexpiAttributes"/"DexpiCustomAttributes" are checked.
@@ -2456,6 +2470,7 @@ export default function App() {
                                             )}
                                         </div>
                                     )}
+                                    </div>
                                     {issuesByCode.size === 0 ? (
                                         <div style={{ padding: 16, color: "#888", fontSize: 13 }}>No issues{validationFilter !== "All" ? ` of type "${validationFilter}"` : ""}.</div>
                                     ) : [...issuesByCode.entries()].map(([code, items]) => {
@@ -2511,6 +2526,7 @@ export default function App() {
 
                     {leftTab === "folder" && (
                         <div style={S.scroll}>
+                            <div style={S.stickyTop}>
                             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "8px 12px", borderBottom: "1px solid #eef2f6" }}>
                                 <button style={S.btn} disabled={!!folderProgress || !!pngProgress || !!elemProgress} onClick={handleFolderButton} title="Validate every .xml in a folder, and its subfolders, against the loaded profile. The browser asks permission to read the folder; the files stay on this machine and nothing is uploaded.">
                                     Validate…
@@ -2521,6 +2537,42 @@ export default function App() {
                                 <button style={S.btn} disabled={!!folderProgress || !!pngProgress || !!elemProgress} onClick={handleExportElementButton} title="Export every class (including TypeURIAssignmentClass-mapped profile classes) every DexpiAttributes / DexpiCustomAttributes attribute and every symbol and label symbol used in a folder's .xml files, with counts and validity, as an Excel file.">
                                     Export Element…
                                 </button>
+                            </div>
+                            {!folderProgress && folderResults?.length > 0 && (
+                                <>
+                                    <div style={{ padding: "8px 10px", borderBottom: "1px solid #eef2f6", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                        {folderIssues.length === 0
+                                            ? <span style={S.badge("#1a7f37")}>No issues found</span>
+                                            : <span style={S.badge("#cf222e")}>{folderIssues.length} issue{folderIssues.length === 1 ? "" : "s"}</span>}
+                                        <span style={{ fontSize: 11, color: "#888" }} title="Validated in this browser - no file was uploaded">
+                                            {folderName ? `${folderName} · ` : ""}
+                                            {folderResults.length} file{folderResults.length === 1 ? "" : "s"}
+                                            {discFileLoaded ? ` · ${discFileName}` : " · no profile"}
+                                            {" · checked in this browser, nothing uploaded"}
+                                        </span>
+                                    </div>
+                                    <div style={{ padding: "6px 10px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                                        {["All", "Error", "Warning", "Info"].map(f => {
+                                            const count = f === "All" ? folderIssues.length : (folderCounts[f.toLowerCase()] || 0);
+                                            const active = folderFilter === f;
+                                            return (
+                                                <button
+                                                    key={f}
+                                                    style={{ ...S.btnSmall, background: active ? "#0969da" : "white", color: active ? "white" : "#111", borderColor: active ? "#0969da" : "#c7ced6" }}
+                                                    onClick={() => setFolderFilter(f)}
+                                                >{f} ({count})</button>
+                                            );
+                                        })}
+                                        <button style={{ ...S.btnSmall, marginLeft: "auto" }} onClick={() => setExplorerOpen(true)} disabled={!folderIssues.length} title="Drill down Layer -> Category -> Code, then into the documents and lines each code was raised on.">Explorer</button>
+                                        <button style={S.btnSmall} onClick={downloadFolderCsv} disabled={!folderResults.length}>CSV</button>
+                                        <button style={S.btnSmall} onClick={downloadFolderXlsx} disabled={!folderResults.length}>Excel</button>
+                                    </div>
+                                    <div style={{ padding: "4px 10px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 6 }}>
+                                        <button style={S.btnSmall} onClick={() => setCollapsedFolderFiles(new Set())}>Expand all</button>
+                                        <button style={S.btnSmall} onClick={() => setCollapsedFolderFiles(new Set(folderResults.map(r => r.path)))}>Collapse all</button>
+                                    </div>
+                                </>
+                            )}
                             </div>
                             {elemProgress && (
                                 <div style={{ padding: 16, fontSize: 13, color: "#57606a" }}>
@@ -2591,37 +2643,6 @@ export default function App() {
                             )}
                             {!folderProgress && folderResults?.length > 0 && (
                                 <>
-                                    <div style={{ padding: "8px 10px", borderBottom: "1px solid #eef2f6", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                        {folderIssues.length === 0
-                                            ? <span style={S.badge("#1a7f37")}>No issues found</span>
-                                            : <span style={S.badge("#cf222e")}>{folderIssues.length} issue{folderIssues.length === 1 ? "" : "s"}</span>}
-                                        <span style={{ fontSize: 11, color: "#888" }} title="Validated in this browser - no file was uploaded">
-                                            {folderName ? `${folderName} · ` : ""}
-                                            {folderResults.length} file{folderResults.length === 1 ? "" : "s"}
-                                            {discFileLoaded ? ` · ${discFileName}` : " · no profile"}
-                                            {" · checked in this browser, nothing uploaded"}
-                                        </span>
-                                    </div>
-                                    <div style={{ padding: "6px 10px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
-                                        {["All", "Error", "Warning", "Info"].map(f => {
-                                            const count = f === "All" ? folderIssues.length : (folderCounts[f.toLowerCase()] || 0);
-                                            const active = folderFilter === f;
-                                            return (
-                                                <button
-                                                    key={f}
-                                                    style={{ ...S.btnSmall, background: active ? "#0969da" : "white", color: active ? "white" : "#111", borderColor: active ? "#0969da" : "#c7ced6" }}
-                                                    onClick={() => setFolderFilter(f)}
-                                                >{f} ({count})</button>
-                                            );
-                                        })}
-                                        <button style={{ ...S.btnSmall, marginLeft: "auto" }} onClick={() => setExplorerOpen(true)} disabled={!folderIssues.length} title="Drill down Layer -> Category -> Code, then into the documents and lines each code was raised on.">Explorer</button>
-                                        <button style={S.btnSmall} onClick={downloadFolderCsv} disabled={!folderResults.length}>CSV</button>
-                                        <button style={S.btnSmall} onClick={downloadFolderXlsx} disabled={!folderResults.length}>Excel</button>
-                                    </div>
-                                    <div style={{ padding: "4px 10px", borderBottom: "1px solid #eef2f6", display: "flex", gap: 6 }}>
-                                        <button style={S.btnSmall} onClick={() => setCollapsedFolderFiles(new Set())}>Expand all</button>
-                                        <button style={S.btnSmall} onClick={() => setCollapsedFolderFiles(new Set(folderResults.map(r => r.path)))}>Collapse all</button>
-                                    </div>
                                     {folderResults.map(r => {
                                         const items = folderByFile.get(r.path) || [];
                                         if (!items.length && folderFilter !== "All" && !r.error) return null;
@@ -2813,7 +2834,7 @@ export default function App() {
                             <input type="checkbox" checked={boostSymbolOutlines} onChange={e => setBoostSymbolOutlines(e.target.checked)} />
                             Include symbol outlines
                         </label>
-                        <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "#57606a", cursor: "pointer" }} title="Connectivity mode: highlights the upstream (blue), downstream (green), and group (purple) connections of the selected object. Hidden by default - check this box to show the highlight.">
+                        <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "#57606a", cursor: "pointer" }} title="Connectivity mode: highlights the upstream (blue), downstream (green), and group (purple) connections of the selected object - explicit Connection FromID/ToID (source/target) links only, not connections implied by CenterLine or node coordinates. Hidden by default - check this box to show the highlight.">
                             <input type="checkbox" checked={showConnectivity} onChange={e => setShowConnectivity(e.target.checked)} />
                             Connectivity
                         </label>
